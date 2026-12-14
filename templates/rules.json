@@ -1,0 +1,7 @@
+{
+  "geometry": {"tolerance_px": 2, "reference_dpi": 110, "comparison": "maximum absolute x/y/cx/cy difference against the inherited placeholder and the deck modal title/footer/page-number geometry"},
+  "text_fit": {"line_height_factor": 1.20, "paragraph_gap_factor": 0.30, "reduction_step_pt": 1, "maximum_reduction_steps": 4, "body_floor_pt": 12, "title_floor_pt": 18, "footer_floor_pt": 8, "autofit": "disabled"},
+  "images": {"policy": "contain", "scale": "min(container_width/image_width, container_height/image_height)", "maximum_aspect_ratio_error": 0.01},
+  "evidence": {"quote_matching": "verbatim after whitespace normalization", "numbers": "each displayed/spoken scientific numeric token must occur in a matched quote on the same slide"},
+  "export": {"pdf": "LibreOffice headless with isolated profile", "png_dpi": 110, "review": "open every final PNG and native notes/placeholders before review"}
+}

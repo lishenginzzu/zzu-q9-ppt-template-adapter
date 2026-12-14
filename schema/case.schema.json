@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Template-adaptation case input (tolerant discovery)",
+  "type": "object",
+  "properties": {
+    "case_id": {"type": "string"},
+    "output_contract": {"description": "Organizer-defined object/list/schema; every declared key is mirrored at result root.", "type": ["object", "array"]},
+    "slide_count": {"type": "integer", "minimum": 1, "maximum": 60},
+    "duration_seconds": {"type": "integer", "minimum": 10},
+    "constraints": {"type": "object"},
+    "audience": {"type": "string"},
+    "language": {"type": "string"}
+  },
+  "additionalProperties": true
+}
