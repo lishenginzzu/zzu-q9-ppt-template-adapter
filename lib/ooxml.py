@@ -1260,7 +1260,22 @@ def _source_label(item: Any) -> str:
     return str(item).strip()
 
 
-def _footer_text(page: Mapping[str, Any]) -> str:
+def _short_footer_name(raw: str, max_len: int = 22) -> str:
+    name = posixpath.basename(str(raw).replace("\\", "/")) or "source"
+    if len(name) <= max_len:
+        return name
+    stem, suffix = posixpath.splitext(name)
+    keep = max(6, max_len - len(suffix) - 1)
+    return stem[:keep].rstrip("_- .") + "…" + suffix
+
+
+def _footer_text(page: Mapping[str, Any], geometry: Optional[Mapping[str, int]] = None) -> str:
+    if page.get("footer") is not None:
+        return str(page.get("footer") or "")[:180]
+    max_chars = 64
+    if geometry and geometry.get("cx"):
+        avail_pt = max(60.0, geometry["cx"] / EMU_PER_POINT - 14.4)
+        max_chars = max(28, min(96, int(avail_pt / 5.4)))
     labels = []
     evidence = page.get("evidence", [])
     if isinstance(evidence, (str, Mapping)):
@@ -1269,14 +1284,14 @@ def _footer_text(page: Mapping[str, Any]) -> str:
         for item in evidence:
             label = _source_label(item)
             if isinstance(item, Mapping) and item.get("source"):
-                label = posixpath.basename(str(item.get("source")))
+                label = _short_footer_name(str(item.get("source")))
             if isinstance(item, Mapping):
                 locators = []
-                for key in ("page", "slide", "figure", "table", "section", "row"):
+                for key, tag in (("page", "p."), ("slide", "s."), ("figure", "Fig."), ("table", "Tab."), ("section", "§"), ("row", "r.")):
                     if item.get(key) is not None:
-                        locators.append("%s %s" % (key, item[key]))
+                        locators.append("%s%s" % (tag, item[key]))
                 if locators:
-                    label = (label + " " if label else "") + "(" + "; ".join(locators) + ")"
+                    label = (label + " " if label else "") + " ".join(locators[:2])
             if label and label not in labels:
                 labels.append(label)
     visual = page.get("visual")
@@ -1284,16 +1299,26 @@ def _footer_text(page: Mapping[str, Any]) -> str:
         for key in ("citation", "source"):
             label = _source_label(visual.get(key))
             if key == "source" and visual.get(key):
-                label = posixpath.basename(str(visual.get(key)))
+                label = _short_footer_name(str(visual.get(key)))
             locators = []
-            for locator in ("page", "slide", "figure", "table", "section"):
+            for locator, tag in (("page", "p."), ("slide", "s."), ("figure", "Fig."), ("table", "Tab.")):
                 if visual.get(locator) is not None:
-                    locators.append("%s %s" % (locator, visual[locator]))
+                    locators.append("%s%s" % (tag, visual[locator]))
             if locators:
-                label = (label + " " if label else "") + "(" + "; ".join(locators) + ")"
+                label = (label + " " if label else "") + " ".join(locators[:2])
             if label and label not in labels:
                 labels.append(label)
-    return "Sources: " + " | ".join(labels) if labels else ""
+    if not labels:
+        return ""
+    chosen = labels[:2]
+    extra = len(labels) - len(chosen)
+    text = "Sources: " + "; ".join(chosen) + (" (+%d)" % extra if extra > 0 else "")
+    if len(text) <= max_chars:
+        return text
+    first = "Sources: " + labels[0] + (" (+%d)" % (len(labels) - 1) if len(labels) > 1 else "")
+    if len(first) <= max_chars:
+        return first
+    return first[: max(12, max_chars - 1)].rstrip() + "…"
 
 
 def _next_part_number(names: Iterable[str], pattern: str) -> int:
@@ -2066,8 +2091,8 @@ def build_deck(base_path_or_none: Optional[os.PathLike[str] | str], pages: Seque
         slide_fallbacks = []
         footer_geometry = {"x": int(slide_width * 0.04), "y": slide_height - 360000,
                            "cx": int(slide_width * 0.84), "cy": 300000}
-        footer_text = _footer_text(page)
         footer_ph = _layout_or_master_placeholder(parts, layout, "ftr")
+        footer_text = _footer_text(page, footer_ph if (footer_ph and footer_ph.get("cx")) else footer_geometry)
         if footer_text and footer_ph is not None:
             footer_shape = _text_shape(tree, next_shape_id, "Source Footer %d" % (position + 1), [footer_text], ph=footer_ph,
                                        font_hundredths=900, color="666666")

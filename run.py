@@ -35,6 +35,21 @@ def _sha256(path: Path) -> str | None:
         return None
 
 
+def _compact_failures(checks: list[dict[str, Any]], limit: int = 12) -> list[dict[str, Any]]:
+    items = []
+    for item in checks:
+        if item.get("result") != "fail":
+            continue
+        detail = item.get("detail")
+        text = detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)
+        if len(text) > 220:
+            text = text[:217] + "..."
+        items.append({"check": item.get("check"), "critical": item.get("critical", True), "detail": text})
+        if len(items) >= limit:
+            break
+    return items
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -230,6 +245,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         "case_id": case_data.get("case_id"),
         "case_status": result.get("case_status"),
         "summary": result.get("summary"),
+        "failed_checks": _compact_failures(result.get("verification", [])),
         "deck": str(deck_path),
         "pdf": export.get("pdf"),
         "previews": len(export.get("previews", [])),
@@ -345,6 +361,7 @@ def cmd_review(args: argparse.Namespace) -> int:
         "visual_review": review_record["status"],
         "independent_audit": audit.get("status"),
         "critical_failures": result["summary"]["critical_failures"],
+        "failed_checks": _compact_failures(result.get("verification", [])),
     }, ensure_ascii=False))
     return 0 if result.get("case_status") == "complete" else 1
 

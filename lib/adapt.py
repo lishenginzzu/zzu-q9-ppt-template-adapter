@@ -385,12 +385,13 @@ def _fit_adapted_text(root: ET.Element, parts: dict[str, bytes], presentation: E
             floor = max(1200, base - 400)
         paragraphs = [_paragraph_text(node) for node in shape.findall(".//a:p", {"a": A_NS})]
         chosen = base
-        fit = _estimate_fit(paragraphs, geometry, chosen, body=kind not in ("title", "ctrTitle"))
+        is_body = kind not in ("title", "ctrTitle") and kind not in FURNITURE
+        fit = _estimate_fit(paragraphs, geometry, chosen, body=is_body)
         reductions = 0
         while fit["required_height"] > fit["available_height"] * 1.02 and reductions < 4 and chosen > floor:
             chosen = max(floor, chosen - 100)
             reductions += 1
-            fit = _estimate_fit(paragraphs, geometry, chosen, body=kind not in ("title", "ctrTitle"))
+            fit = _estimate_fit(paragraphs, geometry, chosen, body=is_body)
         if chosen != base:
             _set_font_size(shape, chosen)
         record = {"page_id": page_id, "slide": slide, "shape_kind": kind,
@@ -470,23 +471,48 @@ class _Importer:
         return target_part
 
 
-def _footer_label(page: Mapping[str, Any]) -> str:
+def _short_source_name(raw: str, max_len: int = 24) -> str:
+    name = Path(str(raw).replace("\\", "/")).name or "source"
+    if len(name) <= max_len:
+        return name
+    stem = Path(name).stem
+    suffix = Path(name).suffix
+    keep = max(6, max_len - len(suffix) - 1)
+    return stem[:keep].rstrip("_- .") + "…" + suffix
+
+
+def _footer_label(page: Mapping[str, Any], geometry: Mapping[str, int] | None = None) -> str:
     if page.get("footer") is not None:
         return str(page.get("footer") or "")[:180]
+    max_chars = 64
+    if geometry and geometry.get("cx"):
+        avail_pt = max(60.0, geometry["cx"] / EMU_PER_POINT - 14.4)
+        max_chars = max(28, min(96, int(avail_pt / 5.4)))
     labels = []
+    short_labels = []
     for item in page.get("evidence", []):
         if not isinstance(item, Mapping):
             continue
-        source = str(item.get("source_id") or item.get("source") or "source")
-        source = posixpath.basename(source)
+        raw_src = str(item.get("source_id") or item.get("source") or "source")
         locator = item.get("page", item.get("slide", item.get("row", item.get("field", "?"))))
-        prefix = "p." if item.get("page") is not None else ("slide " if item.get("slide") is not None else "loc.")
-        label = "%s %s%s" % (source, prefix, locator)
+        prefix = "p." if item.get("page") is not None else ("s." if item.get("slide") is not None else "loc.")
+        label = "%s %s%s" % (_short_source_name(raw_src, 22), prefix, locator)
+        short = "%s %s%s" % (_short_source_name(raw_src, 12), prefix, locator)
         if label not in labels:
             labels.append(label)
-    if len(labels) > 2:
-        labels = labels[:2] + ["+%d more in evidence.json" % (len(labels) - 2)]
-    return "Sources: " + "; ".join(labels) if labels else ""
+            short_labels.append(short)
+    if not labels:
+        return ""
+    for pool in (labels, short_labels):
+        chosen = pool[:2]
+        extra = len(pool) - len(chosen)
+        text = "Sources: " + "; ".join(chosen) + (" (+%d)" % extra if extra > 0 else "")
+        if len(text) <= max_chars:
+            return text
+    first = "Sources: " + short_labels[0] + (" (+%d)" % (len(short_labels) - 1) if len(short_labels) > 1 else "")
+    if len(first) <= max_chars:
+        return first
+    return first[: max(12, max_chars - 1)].rstrip() + "…"
 
 
 def _small_text_style(shape: ET.Element, size: int = 900, color: str = "666666") -> None:
@@ -647,8 +673,10 @@ def _adapt_root(source_root: ET.Element, source_inspected: dict[str, Any], sourc
             placeholders.append({"source_idx": None, "target_idx": target.get("idx"), "target_type": target.get("type"),
                                  "geometry": _target_ph_geometry(target), "inheritance": "new target-layout placeholder"})
             text_changes.append("new " + semantic)
-    footer_text = _footer_label(page)
     footer_ph = _select_placeholder(target_layout, ("ftr",), exclude=used) or _master_furniture(template_info, target_layout, "ftr")
+    footer_box_geometry = _target_ph_geometry(footer_ph) or {"x": int(slide_width * 0.04), "y": slide_height - 360000,
+                                                              "cx": int(slide_width * 0.84), "cy": 300000}
+    footer_text = _footer_label(page, footer_box_geometry)
     existing_footer = next((shape for shape, target, _, _ in mapped if target.get("type") == "ftr"), None)
     if footer_text and existing_footer is not None:
         _replace_shape_text(existing_footer, [footer_text])

@@ -2,12 +2,24 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 
 def norm(text: Any) -> str:
     return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def _canonical_quote(text: Any) -> str:
+    s = unicodedata.normalize("NFKC", str(text or ""))
+    s = s.replace("\u00ad", "").replace("\u200b", "")
+    s = s.translate(str.maketrans({
+        "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+        "\u2013": "-", "\u2014": "-", "\u2212": "-",
+    }))
+    s = re.sub(r"([A-Za-z])-\s+([A-Za-z])", r"\1\2", s)
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def _source_entry(reference: Any, sources: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -39,20 +51,51 @@ def _pages(source: dict[str, Any]) -> dict[int, str]:
 def _number_tokens(text: str) -> list[str]:
     # Exclude identifiers such as COVID19 or 3D, while retaining exact decimal,
     # percentage, scientific-notation and thousands-separated source values.
+    normalized = re.sub(r"(\d)\s+%", r"\1%", str(text or ""))
     pattern = r"(?<![A-Za-z0-9_])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+]?\d+)?%?"
-    return re.findall(pattern, text)
+    return re.findall(pattern, normalized)
 
 
 def _canonical_number(token: str) -> str:
     return token.replace(",", "").replace("+", "").casefold()
 
 
+def _numeric_key(token: str) -> tuple[bool, float] | None:
+    c = _canonical_number(token)
+    is_pct = c.endswith("%")
+    num_str = c[:-1] if is_pct else c
+    try:
+        return (is_pct, float(num_str))
+    except ValueError:
+        return None
+
+
+def _strip_notes_meta_numbers(notes: str) -> str:
+    """Remove purely structural slide-order / talk-timing meta-numbers from speaker notes."""
+    s = str(notes or "")
+    patterns = [
+        r"(?i)\b(?:slide|slides|page|pages|p\.?|sec\.?|section)\s*\d+(?:\s*[-–]\s*\d+)?\b",
+        r"(?i)\b\d+(?:\.\d+)?\s*(?:seconds?|secs?|minutes?|mins?)\b",
+        r"第\s*\d+\s*(?:页|张|部分|节)",
+        r"\d+(?:\.\d+)?\s*(?:秒|分钟)",
+    ]
+    for pat in patterns:
+        s = re.sub(pat, " ", s)
+    return s
+
+
 def _numeric_provenance(text: str, quotes: list[str]) -> dict[str, Any]:
     haystack = [_canonical_number(token) for quote in quotes for token in _number_tokens(quote)]
+    haystack_keys = {k for quote in quotes for token in _number_tokens(quote) for k in (_numeric_key(token),) if k is not None}
     missing = []
     for token in _number_tokens(text):
         canonical = _canonical_number(token)
-        if canonical not in haystack and canonical not in missing:
+        if canonical in haystack:
+            continue
+        key = _numeric_key(token)
+        if key is not None and key in haystack_keys:
+            continue
+        if canonical not in missing:
             missing.append(canonical)
     return {"result": "pass" if not missing else "fail", "missing_numbers": missing}
 
@@ -102,13 +145,24 @@ def verify_page_evidence(document: dict[str, Any], source_index: dict[str, Any])
                             haystack = norm(lines[int(record["row"]) - 1])
                         except (ValueError, TypeError, IndexError):
                             haystack = ""
-                    record["match"] = bool(haystack and quote in haystack)
+                    strict_match = bool(haystack and quote in haystack)
+                    if not strict_match and haystack:
+                        cq, ch = _canonical_quote(quote), _canonical_quote(haystack)
+                        record["match"] = bool(cq and cq in ch)
+                        if record["match"]:
+                            record["match_mode"] = "canonical_pdf_normalized"
+                    else:
+                        record["match"] = strict_match
                     if not record["match"]:
                         page_failures.append("evidence %d quote/locator mismatch" % item_number)
                     if record["match"]:
                         page_quotes.append(quote)
             flattened.append(record)
-        scientific_text = "\n".join([str(page.get("title", "")), str(page.get("claim", "")), str(page.get("subtitle", "")), *page.get("body", []), str(page.get("notes", ""))])
+        scientific_text = "\n".join([
+            str(page.get("title", "")), str(page.get("claim", "")),
+            str(page.get("subtitle", "")), *page.get("body", []),
+            _strip_notes_meta_numbers(str(page.get("notes", ""))),
+        ])
         numeric = _numeric_provenance(scientific_text, page_quotes)
         if numeric["result"] == "fail":
             page_failures.append("numbers absent from page evidence: " + ", ".join(numeric["missing_numbers"]))
